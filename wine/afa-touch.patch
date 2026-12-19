@@ -1,0 +1,139 @@
+diff --git a/dlls/user32/input.c b/dlls/user32/input.c
+index 11b4b61..e1f0dce 100644
+--- a/dlls/user32/input.c
++++ b/dlls/user32/input.c
+@@ -841,9 +841,19 @@ BOOL WINAPI GetPointerPenInfo( UINT32 id, POINTER_PEN_INFO *info )
+ 
+ BOOL WINAPI GetPointerTouchInfo( UINT32 id, POINTER_TOUCH_INFO *info )
+ {
+-    FIXME( "id %u, info %p stub!\n", id, info );
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
++    struct wm_char_mapping_data *data = (void *)(UINT_PTR)NtUserGetThreadInfo()->wmchar_data;
++    if (!id || !info)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (!data || data->last_touch.pointerInfo.pointerId != id)
++    {
++        SetLastError( ERROR_NO_DATA );
++        return FALSE;
++    }
++    *info = data->last_touch;
++    return TRUE;
+ }
+ 
+ BOOL WINAPI GetRawPointerDeviceData( UINT32 id, UINT32 hist_count, UINT32 prop_count,
+@@ -857,9 +867,16 @@ BOOL WINAPI GetRawPointerDeviceData( UINT32 id, UINT32 hist_count, UINT32 prop_c
+ 
+ BOOL WINAPI GetPointerTouchInfoHistory( UINT32 id, UINT32 *count, POINTER_TOUCH_INFO *info )
+ {
+-    FIXME( "id %u, count %p, info %p stub!\n", id, count, info );
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
++    POINTER_TOUCH_INFO current;
++    if (!count)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (!GetPointerTouchInfo( id, &current )) return FALSE;
++    if (info && *count) *info = current;
++    *count = 1;
++    return TRUE;
+ }
+ 
+ BOOL WINAPI GetPointerInfoHistory( UINT32 id, UINT32 *count, POINTER_INFO *info )
+diff --git a/dlls/user32/message.c b/dlls/user32/message.c
+index 205d3e0..95ae96e 100644
+--- a/dlls/user32/message.c
++++ b/dlls/user32/message.c
+@@ -705,12 +705,63 @@ BOOL WINAPI PostThreadMessageA( DWORD thread, UINT msg, WPARAM wparam, LPARAM lp
+ }
+ 
+ 
++/* The Wine server delivers individual, uncoalesced touch samples. Store the
++ * sample on the receiving thread, even if the sender has already lifted. */
++static void remember_touch( const MSG *msg )
++{
++    struct wm_char_mapping_data *data;
++    POINTER_TOUCH_INFO *touch;
++    POINTER_INFO *pi;
++    UINT32 frame;
++    LONG x, y;
++
++    if (msg->message < WM_POINTERUPDATE || msg->message > WM_POINTERUP ||
++        LOWORD(msg->wParam) != 0xafa) return;
++    if (!(data = get_wmchar_data()))
++    {
++        if (!(data = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*data) ))) return;
++        NtUserGetThreadInfo()->wmchar_data = (UINT_PTR)data;
++    }
++    touch = &data->last_touch;
++    pi = &touch->pointerInfo;
++    frame = pi->frameId + 1;
++    memset( touch, 0, sizeof(*touch) );
++    pi->pointerType = PT_TOUCH;
++    pi->pointerId = LOWORD(msg->wParam);
++    pi->frameId = frame;
++    pi->pointerFlags = HIWORD(msg->wParam) | POINTER_FLAG_CONFIDENCE;
++    if (msg->message == WM_POINTERDOWN)
++    {
++        pi->pointerFlags |= POINTER_FLAG_DOWN;
++        pi->ButtonChangeType = POINTER_CHANGE_FIRSTBUTTON_DOWN;
++    }
++    else if (msg->message == WM_POINTERUP)
++    {
++        pi->pointerFlags |= POINTER_FLAG_UP;
++        pi->ButtonChangeType = POINTER_CHANGE_FIRSTBUTTON_UP;
++    }
++    else pi->pointerFlags |= POINTER_FLAG_UPDATE;
++    pi->hwndTarget = msg->hwnd;
++    pi->dwTime = msg->time;
++    pi->historyCount = 1;
++    pi->ptPixelLocation.x = x = (short)LOWORD(msg->lParam);
++    pi->ptPixelLocation.y = y = (short)HIWORD(msg->lParam);
++    pi->ptPixelLocationRaw = pi->ptPixelLocation;
++    touch->touchMask = TOUCH_MASK_CONTACTAREA | TOUCH_MASK_ORIENTATION | TOUCH_MASK_PRESSURE;
++    SetRect( &touch->rcContact, x - 2, y - 2, x + 2, y + 2 );
++    touch->rcContactRaw = touch->rcContact;
++    touch->orientation = 90;
++    touch->pressure = msg->message == WM_POINTERUP ? 0 : 512;
++}
++
+ /***********************************************************************
+  *		PeekMessageW  (USER32.@)
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH PeekMessageW( MSG *msg_out, HWND hwnd, UINT first, UINT last, UINT flags )
+ {
+-    return NtUserPeekMessage( msg_out, hwnd, first, last, flags );
++    BOOL ret = NtUserPeekMessage( msg_out, hwnd, first, last, flags );
++    if (ret && msg_out && (flags & PM_REMOVE)) remember_touch( msg_out );
++    return ret;
+ }
+ 
+ 
+@@ -731,7 +782,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH PeekMessageA( MSG *msg, HWND hwnd, UINT first, UIN
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH GetMessageW( MSG *msg, HWND hwnd, UINT first, UINT last )
+ {
+-    return NtUserGetMessage( msg, hwnd, first, last );
++    BOOL ret = NtUserGetMessage( msg, hwnd, first, last );
++    if (ret > 0 && msg) remember_touch( msg );
++    return ret;
+ }
+ 
+ 
+diff --git a/dlls/user32/user_private.h b/dlls/user32/user_private.h
+index 3513e50..e08a78b 100644
+--- a/dlls/user32/user_private.h
++++ b/dlls/user32/user_private.h
+@@ -41,6 +41,7 @@ struct wm_char_mapping_data
+ {
+     BYTE lead_byte[WMCHAR_MAP_COUNT];
+     MSG  get_msg;
++    POINTER_TOUCH_INFO last_touch;
+ };
+ 
+ extern HMODULE user32_module;
