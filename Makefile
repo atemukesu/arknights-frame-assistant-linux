@@ -28,4 +28,4 @@ test: all build/check
 	bash tests/lifecycle.sh
 
 clean:
-	$(RM) build/afa build/afa-input.exe build/afa-input.exe.so build/check build/logo.png
+	$(RM) build/afa build/afa-input.exe build/afa-input.exe.so build/check build/logo.png build/afa-touch.bin
