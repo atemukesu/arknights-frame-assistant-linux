@@ -187,7 +187,7 @@ static bool pauseBurst(HWND w, const Plan &p, POINT &original, POINT &dest, bool
         return false;
     };
     if (p.touchOnly && !fixture && touchReaderMissing())
-        return selectSkipped("Wine 未实现触点读取接口，请用触控兼容运行器启动游戏和助手");
+        return selectSkipped("Wine 未实现触点读取接口，请在「其他设置 → 启动与退出」安装触控补丁或改用触控兼容运行器");
     RECT r{};
     if (!inside(w, original, r))
         return skip("鼠标不在游戏客户区或窗口被遮挡");
