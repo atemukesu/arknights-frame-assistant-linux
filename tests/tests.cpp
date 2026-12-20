@@ -37,18 +37,22 @@ int main() {
     assert(allowedInWeb(Back) && allowedInWeb(ToggleKeys) && !allowedInWeb(PauseSelect));
     assert(autoDelay(0) == 17 && autoDelay(30) == 34 && autoDelay(144) == 9 && autoDelay(75) == 14);
     auto p = plan(c, PauseSkill);
-    assert(p.size == 4 && p.steps[0].key == burst && p.steps[1].key == 'E' && p.steps[1].us == 50000);
+    assert(p.size == 4 && p.steps[0].key == touchBurst && p.steps[1].key == 'E' && p.steps[1].us == 50000);
     assert(p.steps[2].key == restore && p.steps[2].us == 50000 && p.steps[3].us == 100000);
     assert(plan(c, PauseSelect).steps[1].us == 25500);
     for (int hz : {30, 60, 120}) {
         auto select = plan(c, PauseSelect, hz);
-        assert(select.touchOnly && select.size == 2 && select.steps[0].key == burst);
+        assert(select.touchAction == PauseSelect && select.size == 2 && select.steps[0].key == touchBurst);
         assert(select.steps[0].us == 0 && select.steps[1].key == restore);
         assert(select.steps[1].us == autoDelay(hz) * 1500);
     }
-    assert(!plan(c, PauseSkill).touchOnly && !plan(c, PauseRetreat).touchOnly);
+    for (int action : {PauseSkill, PauseRetreat, SwitchView}) {
+        auto touch = plan(c, action);
+        assert(touch.touchAction == action && touch.steps[0].key == touchBurst);
+    }
     assert(!c.interceptMouse);
-    assert(plan(c, SwitchView).steps[0].key == burstView);
+    auto view = plan(c, SwitchView);
+    assert(view.size == 2 && view.steps[1].key == restore && view.steps[1].us == 25500);
     c.click = 1000;
     p = plan(c, PauseRetreat, 120);
     assert(p.steps[1].key == 'Q' && p.steps[2].us == 13500 && p.steps[3].us == 63500);

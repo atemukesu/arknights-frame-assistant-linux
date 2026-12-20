@@ -37,7 +37,7 @@ inline bool available() {
     return opcode() && serverCall();
 }
 
-inline TouchResult select(HWND w, POINT left, POINT unit, POINT right) {
+inline TouchResult select(HWND w, std::span<const POINT> points) {
     auto call = serverCall();
     auto code = opcode();
     if (!code || !call)
@@ -46,9 +46,11 @@ inline TouchResult select(HWND w, POINT left, POINT unit, POINT right) {
     // Wine maps the normalized positions from (0,0), without adding a virtual origin.
     if (width <= 0 || height <= 0 || width > 32767 || height > 32767)
         return TouchResult::unavailable;
-    Request batch[9]{};
+    Request batch[12]{};
+    if (points.size() != 3 && points.size() != 4)
+        return TouchResult::unavailable;
     int n = 0;
-    for (POINT pt : {left, unit, right}) {
+    for (POINT pt : points) {
         if (pt.x < 0 || pt.y < 0 || pt.x >= width || pt.y >= height)
             return TouchResult::unavailable;
         auto x = (2LL * pt.x + 1) * 65535 / (2 * width);

@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <bit>
+#include <span>
 #include <cstring>
 #include <unistd.h>
 #include <fcntl.h>
@@ -147,12 +148,12 @@ static bool selectSkipped(const char *reason) {
     fflush(stdout);
     return false;
 }
-static TouchResult touchSelect(HWND w, POINT left, POINT unit, POINT right) {
+static TouchResult touchSelect(HWND w, std::span<const POINT> points) {
     static auto inject = touchInjector();
     if (!inject)
         return TouchResult::unavailable;
     bool started = false;
-    for (POINT pt : {left, unit, right}) {
+    for (POINT pt : points) {
         if (stopping || GetForegroundWindow() != w)
             return TouchResult::interrupted;
         POINTER_TOUCH_INFO touch{};
@@ -167,7 +168,7 @@ static TouchResult touchSelect(HWND w, POINT left, POINT unit, POINT right) {
             return inject(1, &touch);
         };
         constexpr auto contact = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
-        // Never replay a partially injected sequence with the mouse.
+        // Never replay a partially injected sequence via Wine.
         if (!send(contact | POINTER_FLAG_DOWN))
             return started ? TouchResult::interrupted : TouchResult::unavailable;
         started = true;
@@ -179,22 +180,22 @@ static TouchResult touchSelect(HWND w, POINT left, POINT unit, POINT right) {
 }
 
 // Preflight all positions before unpausing.
-static bool pauseBurst(HWND w, const Plan &p, POINT &original, POINT &dest, bool &moved) {
-    bool view = p.steps[0].key == burstView;
+static bool pauseBurst(HWND w, const Plan &p, POINT &original, POINT &left, POINT &right) {
+    const char *label = bindings[p.touchAction].label;
     auto skip = [&](const char *reason) {
-        if (p.touchOnly)
-            selectSkipped(reason);
+        printf("%s未执行：%s\n", label, reason);
+        fflush(stdout);
         return false;
     };
-    if (p.touchOnly && !fixture && touchReaderMissing())
-        return selectSkipped("Wine 未实现触点读取接口，请在「其他设置 → 启动与退出」安装触控补丁或改用触控兼容运行器");
+    if (!fixture && touchReaderMissing())
+        return skip("Wine 未实现触点读取接口，请在「其他设置 → 启动与退出」安装触控补丁或改用触控兼容运行器");
     RECT r{};
     if (!inside(w, original, r))
         return skip("鼠标不在游戏客户区或窗口被遮挡");
     if (GetAsyncKeyState(1) & 0x8000)
         return skip("鼠标左键仍按下");
-    POINT left{pixel(940000, r.right), pixel(70000, r.bottom)};
-    POINT right{pixel(965000, r.right), left.y};
+    left = {pixel(940000, r.right), pixel(70000, r.bottom)};
+    right = {pixel(965000, r.right), left.y};
     if (!ClientToScreen(w, &left) || !ClientToScreen(w, &right))
         return skip("无法转换暂停按钮坐标");
     for (POINT pt : {left, original, right}) {
@@ -204,44 +205,21 @@ static bool pauseBurst(HWND w, const Plan &p, POINT &original, POINT &dest, bool
     }
     if (stopping || GetForegroundWindow() != w)
         return skip("助手正在停止或游戏失焦");
-    if (p.touchOnly) {
-        auto result = touchSelect(w, left, original, right);
-        if (result == TouchResult::unavailable)
-            result = wineTouch::select(w, left, original, right);
-        if (result != TouchResult::complete) {
-            puts(result == TouchResult::unavailable ? "当前运行器或屏幕坐标不支持触控，已跳过暂停选中"
-                                                    : "暂停选中触控中断，请检查游戏暂停状态");
-            fflush(stdout);
-            return false;
-        }
-        dest = right;
-        moved = true;
-        printf("暂停选中已提交三次触摸，目标屏幕坐标 (%d, %d)\n", int(original.x), int(original.y));
+    const POINT taps[] = {left, original, right, original};
+    const std::span<const POINT> points(taps, p.touchAction == SwitchView ? 4 : 3);
+    auto result = touchSelect(w, points);
+    if (result == TouchResult::unavailable)
+        result = wineTouch::select(w, points);
+    if (result == TouchResult::unavailable)
+        return skip("当前运行器或屏幕坐标不支持触控");
+    if (result == TouchResult::interrupted) {
+        printf("%s触控中断，请检查游戏暂停状态\n", label);
         fflush(stdout);
-        return true;
-    }
-    // XWayland may report the preceding warp between a move and a button event.
-    // Attach absolute coordinates to both button edges.
-    const POINT points[] = {left, original, right, original};
-    INPUT batch[8]{};
-    UINT n = view ? 8 : 6;
-    for (UINT i = 0; i < n; i += 2) {
-        if (!absoluteMove(points[i / 2], batch[i]))
-            return false;
-        batch[i + 1] = batch[i];
-        batch[i].mi.dwFlags |= MOUSEEVENTF_LEFTDOWN;
-        batch[i + 1].mi.dwFlags |= MOUSEEVENTF_LEFTUP;
-    }
-    if (stopping || GetForegroundWindow() != w)
         return false;
-    UINT sent = SendInput(n, batch, sizeof(INPUT));
-    if (sent % 2)
-        sendKey(1, false);
-    if (sent) {
-        dest = points[(sent - 1) / 2];
-        moved = dest.x != original.x || dest.y != original.y;
     }
-    return sent == n;
+    printf("%s已提交%zu次触摸，目标屏幕坐标 (%d, %d)\n", label, points.size(), int(original.x), int(original.y));
+    fflush(stdout);
+    return true;
 }
 
 static void execute(HWND w, const Plan &p) {
@@ -253,11 +231,13 @@ static void execute(HWND w, const Plan &p) {
         }
     }
     bool pressed[256]{}, moved = false;
-    POINT original{}, dest{};
+    POINT original{}, dest{}, leftTap{};
     auto restorePointer = [&] {
         POINT pt{};
-        if (moved && GetForegroundWindow() == w && GetCursorPos(&pt) && pt.x == dest.x && pt.y == dest.y) {
-            if (p.steps[0].key == burst) {
+        // Wine may promote either pause-button touch to a mouse move.
+        if (moved && GetForegroundWindow() == w && GetCursorPos(&pt) &&
+            ((pt.x == dest.x && pt.y == dest.y) || (p.touchAction >= 0 && pt.x == leftTap.x && pt.y == leftTap.y))) {
+            if (p.touchAction >= 0) {
                 INPUT move{};
                 if (absoluteMove(original, move))
                     SendInput(1, &move, sizeof move);
@@ -273,18 +253,19 @@ static void execute(HWND w, const Plan &p) {
         if (i && s.us != p.steps[i - 1].us)
             waitUntil(start + 1000LL * s.us);
         if (stopping || GetForegroundWindow() != w) {
-            if (p.touchOnly && !i)
+            if (p.touchAction == PauseSelect && !i)
                 selectSkipped("执行前游戏失焦或助手停止");
             break;
         }
         if (s.key == restore) {
             // X11 KeymapNotify can release a synthesized key on cursor warp.
             // With a skill/retreat key held, let cleanup restore it after key-up.
-            if (p.steps[0].key != burst || p.touchOnly || !GetModuleHandleA("winex11.drv"))
+            if ((p.touchAction != PauseSkill && p.touchAction != PauseRetreat) || !GetModuleHandleA("winex11.drv"))
                 restorePointer();
-        } else if (s.key == burst || s.key == burstView) {
-            if (!pauseBurst(w, p, original, dest, moved))
+        } else if (s.key == touchBurst) {
+            if (!pauseBurst(w, p, original, leftTap, dest))
                 break;
+            moved = true;
         } else if (s.key == moveTo) {
             if (!inside(w, original, r))
                 break;
@@ -736,7 +717,8 @@ static void monitor() {
 
 // Integration fixture accepts marked inputs only in this process's own test window.
 static int phase, received, pointers, readable;
-static int64_t touchStart, touchDuration;
+static constexpr int touchStarts[] = {0, 9, 18, 27, 39};
+static constexpr int touchTotal = touchStarts[4];
 static int64_t first, delta;
 static POINT origin;
 static int64_t burstStart, longest;
@@ -800,22 +782,27 @@ static void testTick() {
 static void checkMessage(const MSG &m) {
     if (!phase || m.hwnd != fixture)
         return;
-    if (phase == 4) {
+    if (phase >= 4) {
         // Wine builds promote touch to mouse differently. Validate the touch stream itself.
         if (m.message == WM_LBUTTONDOWN || m.message == WM_LBUTTONUP)
             return;
         if (m.message >= WM_POINTERUPDATE && m.message <= WM_POINTERUP) {
             constexpr UINT sequence[] = {WM_POINTERDOWN, WM_POINTERUPDATE, WM_POINTERUP};
-            if (!pointers)
-                touchStart = nowNs();
+            int index = pointers - touchStarts[phase - 4];
+            if (index < 0 || pointers >= touchStarts[phase - 3]) {
+                bad = true;
+                return;
+            }
+            if (!index)
+                burstStart = nowNs();
             RECT rect{};
             GetClientRect(fixture, &rect);
             POINT want = origin;
-            if (pointers / 3 != 1) {
-                want = {pixel(pointers < 3 ? 940000 : 965000, rect.right), pixel(70000, rect.bottom)};
+            if (index / 3 == 0 || index / 3 == 2) {
+                want = {pixel(index < 3 ? 940000 : 965000, rect.right), pixel(70000, rect.bottom)};
                 ClientToScreen(fixture, &want);
             }
-            if (pointers >= 9 || m.message != sequence[pointers % 3] ||
+            if (m.message != sequence[index % 3] ||
                 short(LOWORD(m.lParam)) != want.x || short(HIWORD(m.lParam)) != want.y)
                 bad = true;
             UINT32 id = LOWORD(m.wParam), count = 0;
@@ -824,16 +811,19 @@ static void checkMessage(const MSG &m) {
             auto valid = [&](const POINTER_INFO &info) {
                 return info.pointerType == PT_TOUCH && info.pointerId == id &&
                        info.hwndTarget == fixture && info.ptPixelLocation.x == want.x &&
-                       info.ptPixelLocation.y == want.y && (info.pointerFlags & flags[pointers % 3]);
+                       info.ptPixelLocation.y == want.y && (info.pointerFlags & flags[index % 3]);
             };
             if (GetPointerTouchInfo(id, &current) && valid(current.pointerInfo) &&
                 GetPointerTouchInfoHistory(id, &count, nullptr) && count == 1 &&
                 GetPointerTouchInfoHistory(id, &count, &history) && count == 1 && valid(history.pointerInfo))
                 ++readable;
-            if (m.message != WM_POINTERUPDATE)
+            if (m.message != WM_POINTERUPDATE) {
+                if (received != phaseStart[phase - 1] + 2 * (index / 3) + (m.message == WM_POINTERUP))
+                    bad = true;
                 ++received;
-            if (++pointers == 9)
-                touchDuration = nowNs() - touchStart;
+            }
+            if (++pointers == touchStarts[phase - 3])
+                longest = std::max(longest, nowNs() - burstStart);
             return;
         }
     }
@@ -853,24 +843,6 @@ static void checkMessage(const MSG &m) {
     printf(" %d", key);
     if (received >= total || expected[received] != key)
         bad = true;
-    if (phase >= 4 && abs(key) == 1) {
-        int index = received - phaseStart[phase - 1];
-        if (!index)
-            burstStart = nowNs();
-        if (index == 5)
-            longest = std::max(longest, nowNs() - burstStart);
-        RECT r{};
-        GetClientRect(fixture, &r);
-        POINT want = origin;
-        ScreenToClient(fixture, &want);
-        if (index / 2 == 0 || index / 2 == 2)
-            want = {pixel(index / 2 == 0 ? 940000 : 965000, r.right), pixel(70000, r.bottom)};
-        if (LOWORD(m.lParam) != want.x || HIWORD(m.lParam) != want.y) {
-            printf(" expected=%d,%d got=%d,%d", int(want.x), int(want.y), LOWORD(m.lParam),
-                   HIWORD(m.lParam));
-            bad = true;
-        }
-    }
     if (received == 8) {
         RECT r{};
         GetClientRect(fixture, &r);
@@ -940,7 +912,7 @@ int main(int argc, char **argv) {
     }
     if (!kb || !syncMouseHook() || !SetTimer(nullptr, 1, 30, nullptr))
         return 6;
-    printf("鼠标输入：%s · 暂停选中：%s\n", mouseHook ? "低级钩子" : "Raw Input",
+    printf("鼠标输入：%s · 暂停触控：%s\n", mouseHook ? "低级钩子" : "Raw Input",
            touchReaderMissing() ? "不可用，Wine 未实现触点读取接口" :
            wineTouch::available() ? "Wine 触控" : "仅尝试系统触控接口");
     status();
@@ -990,11 +962,11 @@ int main(int argc, char **argv) {
     CloseHandle(thread);
     CloseHandle(lock);
     if (test) {
-        printf("\nTouch: %d/9 events in %.3f ms, readable=%d/9", pointers, touchDuration / 1e6, readable);
+        printf("\nTouch: %d/%d events, readable=%d/%d", pointers, touchTotal, readable, touchTotal);
         printf("\n%s fixture: %d/%d events, Esc -> Space %.3f ms, max burst %.3f ms, mismatch=%d\n",
                GetModuleHandleA("winewayland.drv") ? "Wayland" : "X11", received, total, delta / 1e6,
                longest / 1e6, bad);
-        return bad || pointers != 9 || readable != 9 || received != total || delta < 20000000 || delta > 45000000;
+        return bad || pointers != touchTotal || readable != touchTotal || received != total || delta < 20000000 || delta > 45000000;
     }
     return 0;
 }

@@ -121,7 +121,7 @@ constexpr const char *outputs[] = {"倍速", "技能", "撤退",     "暂停", "
                                    "冻结", "升级", "调度中心", "就绪", "出售",     "查看敌人"};
 constexpr int fps[] = {30, 60, 90, 120, 144, 165, 180, 240};
 constexpr int frameMs[] = {34, 17, 12, 9, 8, 7, 6, 5};
-constexpr int wheel = 256, keyLimit = 260, restore = -1, moveTo = -2, burst = -3, burstView = -4;
+constexpr int wheel = 256, keyLimit = 260, restore = -1, moveTo = -2, touchBurst = -3;
 inline int autoDelay(int hz) {
     return hz <= 0 ? 17 : hz >= 120 ? 9 : (1000 + hz - 1) / hz;
 }
@@ -190,7 +190,7 @@ struct Step {
 struct Plan {
     Step steps[16]{};
     Spot pos;
-    bool touchOnly = false;
+    int touchAction = -1;
     int size = 0, t = 0;
     void push(int k, bool down) { steps[size++] = {t, k, down}; }
     void tap(int k, int hold = 50000) {
@@ -242,11 +242,9 @@ inline Plan plan(const Config &c, int a, int hz = 0) {
     case PauseSkill:
     case PauseRetreat:
     case SwitchView: {
-        p.push(a == SwitchView ? burstView : burst, false);
-        if (a == SwitchView)
-            break;
-        if (a == PauseSelect) {
-            p.touchOnly = true;
+        p.touchAction = a;
+        p.push(touchBurst, false);
+        if (a == PauseSelect || a == SwitchView) {
             p.t = hold;
             p.push(restore, false);
         } else {

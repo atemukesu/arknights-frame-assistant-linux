@@ -629,15 +629,15 @@ class Panel : public QWidget {
         patchButton->setEnabled(patchState == prefixPatch::Ready || patchState == Installed);
         patchButton->setText(patchState == Installed ? "一键还原补丁" : "一键安装补丁");
         patchButton->setToolTip(p.prefix);
-        patchStatus->setText(patchState == prefixPatch::Ready ? "未打补丁，暂停选人不可用" :
-            patchState == Installed ? "暂停选人补丁已安装" :
+        patchStatus->setText(patchState == prefixPatch::Ready ? "未打补丁，暂停触控不可用" :
+            patchState == Installed ? "触控补丁已安装" :
             patchState == Compatible ? "运行器已支持触控，无需安装" :
             patchState == Conflict ? "备份冲突，已禁止覆盖" :
             "请选用匹配的 DW-Proton 11.0-14 前缀");
         patchStatus->setStyleSheet(ok ? "" : "background:#ffdf94;color:#532900;font-weight:bold;");
         touchWarning->setStyleSheet(ok ? "" : "background:#ffdf94;color:#532900;font-weight:bold;");
         touchWarning->setText(ok ? "点击输入框修改按键，使用【BACKSPACE/DELETE】清除按键" :
-            "暂停选人不可用　请到「其他设置 → 启动与退出」检查触控补丁");
+            "暂停触控不可用　请到「其他设置 → 启动与退出」检查触控补丁");
     }
     void createBindingPages() {
         for (int g : {Combat, Quick, Strong}) {
@@ -820,7 +820,7 @@ class Panel : public QWidget {
             refreshPatch();
             if (!error.isEmpty()) {
                 notice(error);
-                QMessageBox::warning(this, "暂停选人补丁", error + "\n" + p.prefix);
+                QMessageBox::warning(this, "触控补丁", error + "\n" + p.prefix);
             } else {
                 notice((expected == prefixPatch::Ready ? "已安装触控补丁 · " : "已还原原始文件 · ") + p.prefix);
             }
@@ -886,7 +886,7 @@ class Panel : public QWidget {
         text(about, "Linux · C++20 / Qt 6 / Wine    |    GPL-3.0", 110, 94, 420);
         text(about, "基于 CloudTracey / arknights-frame-assistant v2.3.5 移植", 0, 164, 530);
         text(about, "移植 Atemukesu with GPT 6.3 Astra", 0, 236, 530);
-        text(about, "暂停选中仅使用连续触控，触控不可用时跳过。", 0, 200, 530, Qt::AlignLeft, "accent");
+        text(about, "暂停选中、暂停技能、暂停撤退和视角切换均需触控。", 0, 200, 530, Qt::AlignLeft, "accent");
     }
 
     void reopen() {
