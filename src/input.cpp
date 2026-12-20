@@ -168,7 +168,7 @@ static TouchResult touchSelect(HWND w, std::span<const POINT> points) {
             return inject(1, &touch);
         };
         constexpr auto contact = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
-        // Never replay a partially injected sequence via Wine.
+        // A partial sequence must never be replayed.
         if (!send(contact | POINTER_FLAG_DOWN))
             return started ? TouchResult::interrupted : TouchResult::unavailable;
         started = true;
@@ -207,9 +207,12 @@ static bool pauseBurst(HWND w, const Plan &p, POINT &original, POINT &left, POIN
         return skip("助手正在停止或游戏失焦");
     const POINT taps[] = {left, original, right, original};
     const std::span<const POINT> points(taps, p.touchAction == SwitchView ? 4 : 3);
-    auto result = touchSelect(w, points);
-    if (result == TouchResult::unavailable)
-        result = wineTouch::select(w, points);
+    auto result = wineTouch::select(w, points);
+    const char *route = "Wine 触控";
+    if (result == TouchResult::unavailable) {
+        route = "系统触控";
+        result = touchSelect(w, points);
+    }
     if (result == TouchResult::unavailable)
         return skip("当前运行器或屏幕坐标不支持触控");
     if (result == TouchResult::interrupted) {
@@ -217,7 +220,7 @@ static bool pauseBurst(HWND w, const Plan &p, POINT &original, POINT &left, POIN
         fflush(stdout);
         return false;
     }
-    printf("%s已提交%zu次触摸，目标屏幕坐标 (%d, %d)\n", label, points.size(), int(original.x), int(original.y));
+    printf("%s已提交%zu次触摸，目标屏幕坐标 (%d, %d) · %s\n", label, points.size(), int(original.x), int(original.y), route);
     fflush(stdout);
     return true;
 }
@@ -806,6 +809,8 @@ static void checkMessage(const MSG &m) {
                 short(LOWORD(m.lParam)) != want.x || short(HIWORD(m.lParam)) != want.y)
                 bad = true;
             UINT32 id = LOWORD(m.wParam), count = 0;
+            if (wineTouch::available() && id != 0xafa)
+                bad = true;
             POINTER_TOUCH_INFO current{}, history{};
             constexpr UINT flags[] = {POINTER_FLAG_DOWN, POINTER_FLAG_UPDATE, POINTER_FLAG_UP};
             auto valid = [&](const POINTER_INFO &info) {

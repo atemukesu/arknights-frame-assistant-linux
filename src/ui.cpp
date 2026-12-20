@@ -434,7 +434,8 @@ class Panel : public QWidget {
     }
     void stop() {
         waiting = false;
-        session.remove();
+        if (!session.fileName().isEmpty())
+            session.remove();
         if (backend.state() != QProcess::NotRunning && !backend.waitForFinished(1800)) {
             backend.terminate();
             if (!backend.waitForFinished(800)) {
@@ -626,11 +627,18 @@ class Panel : public QWidget {
         Patch p(prefix->text());
         patchState = p.state();
         bool ok = patchState == Installed || patchState == Compatible;
-        patchButton->setEnabled(patchState == prefixPatch::Ready || patchState == Installed);
-        patchButton->setText(patchState == Installed ? "一键还原补丁" : "一键安装补丁");
+        if (patchState == Installed)
+            ok = Overrides(p.registry).present == 3;
+        patchButton->setEnabled(patchState == prefixPatch::Ready || patchState == Installed ||
+                                patchState == Legacy || patchState == Repair);
+        patchButton->setText(patchState == Repair ? "修复注册表" :
+                             patchState == Installed ? "一键还原补丁" :
+                             patchState == Legacy ? "更新或还原补丁" : "一键安装补丁");
         patchButton->setToolTip(p.prefix);
         patchStatus->setText(patchState == prefixPatch::Ready ? "未打补丁，暂停触控不可用" :
-            patchState == Installed ? "触控补丁已安装" :
+            patchState == Repair ? "缺少时间戳，Lutris 无法启动游戏" :
+            patchState == Legacy ? "旧版补丁未设置加载顺序，请更新" :
+            patchState == Installed ? (ok ? "触控补丁已安装" : "加载设置不完整，请还原后重装") :
             patchState == Compatible ? "运行器已支持触控，无需安装" :
             patchState == Conflict ? "备份冲突，已禁止覆盖" :
             "请选用匹配的 DW-Proton 11.0-14 前缀");
@@ -807,7 +815,7 @@ class Panel : public QWidget {
         connect(driver, &QComboBox::currentIndexChanged, this, [this] { validate(); });
         patchStatus = text(launch, "", 0, 220, 365, Qt::AlignCenter, "warn", 29);
         patchButton = button(launch, "", 375, 220, 155, 29);
-        text(launch, "立即修改所选前缀，共用此前缀的游戏都会受影响。请先退出游戏和启动器。", 0, 249, 530);
+        text(launch, "修改前缀的 user32.dll 和 user.reg。请先退出游戏、启动器并停止助手。", 0, 249, 530);
         connect(prefix, &QLineEdit::textChanged, this, [this] { refreshPatch(); });
         connect(settings, &QStackedWidget::currentChanged, this, [this](int index) {
             if (index == 2)
@@ -816,13 +824,26 @@ class Panel : public QWidget {
         connect(patchButton, &QPushButton::clicked, this, [this] {
             auto expected = patchState;
             prefixPatch::Patch p(prefix->text());
-            QString error = p.change(expected);
+            bool restore = expected == prefixPatch::Installed;
+            if (expected == prefixPatch::Legacy) {
+                QMessageBox dialog(QMessageBox::Question, "旧版触控补丁",
+                    "更新会修改此前缀的 user32.dll 和 user.reg，让游戏和助手优先加载补丁。",
+                    QMessageBox::Cancel, this);
+                auto update = dialog.addButton("更新补丁", QMessageBox::AcceptRole);
+                auto undo = dialog.addButton("还原原版", QMessageBox::DestructiveRole);
+                dialog.exec();
+                restore = dialog.clickedButton() == undo;
+                if (!restore && dialog.clickedButton() != update)
+                    return;
+            }
+            QString error = p.change(expected, restore);
             refreshPatch();
             if (!error.isEmpty()) {
                 notice(error);
                 QMessageBox::warning(this, "触控补丁", error + "\n" + p.prefix);
             } else {
-                notice((expected == prefixPatch::Ready ? "已安装触控补丁 · " : "已还原原始文件 · ") + p.prefix);
+                notice((expected == prefixPatch::Repair ? "已修复触控注册表时间戳 · " :
+                        restore ? "已还原原始文件 · " : "已安装触控补丁 · ") + p.prefix);
             }
         });
         refreshPatch();
