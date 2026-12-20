@@ -953,7 +953,7 @@ class Panel : public QWidget {
         }
     }
     Panel(bool test) : testing(test) {
-        setWindowTitle("明日方舟帧操小助手 ArknightsFrameAssistant - v2.3.5 · Linux");
+        setWindowTitle(QStringLiteral("明日方舟帧操小助手 ArknightsFrameAssistant - v" AFA_VERSION " · Linux"));
         setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/logo.png"));
         // Scale the original layout against the desktop font and native control metrics.
         scale = std::max({1.0, fontMetrics().horizontalAdvance(QStringLiteral("舟")) / 13.0,

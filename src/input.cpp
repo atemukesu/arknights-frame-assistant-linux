@@ -653,7 +653,8 @@ static int detectRate(HWND w) {
             info.cbSize = sizeof info;
             DEVMODEA mode{};
             mode.dmSize = sizeof mode;
-            if (GetMonitorInfoA(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &info) &&
+            if (GetMonitorInfoA(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST),
+                                reinterpret_cast<LPMONITORINFO>(&info)) &&
                 EnumDisplaySettingsA(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) &&
                 mode.dmDisplayFrequency > 1)
                 hz = mode.dmDisplayFrequency;

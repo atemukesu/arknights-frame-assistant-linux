@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event.deleted == false
+    runs-on: ubuntu-24.04
+    outputs:
+      release: ${{ steps.trigger.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: trigger
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # A new branch has no previous tip. Avoid replaying old release markers.
+          if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git show -s --format=%B HEAD > "$RUNNER_TEMP/messages"
+          else
+            git log --format=%B "$BEFORE..HEAD" > "$RUNNER_TEMP/messages"
+          fi
+          if grep -Fq '[release ci-please]' "$RUNNER_TEMP/messages"; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: afa-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read project version
+        run: echo "VERSION=$(make --no-print-directory -s print-version)" >> "$GITHUB_ENV"
+      - name: Build and test with packaged Winelib
+        run: |
+          mkdir -p build
+          docker run --rm -v "$PWD:/src" -w /src debian:trixie-slim bash -eu -c '
+            apt-get update
+            apt-get install -y --no-install-recommends build-essential pkg-config qt6-base-dev qt6-qpa-plugins wine64-tools libwine-dev
+            export WINEBUILD=/usr/lib/wine/winebuild
+            export PATH=/usr/lib/wine:$PATH
+            make -j2 test
+          '
+      - name: Install packaging tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools
+          curl -fsSLo nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_x86_64.tar.gz
+          echo '22aa6d3bc2ec239d62d3d190bcb036a47f2b24e0c3c6edfccebb6a55fbb2078e  nfpm.tar.gz' | sha256sum -c -
+          tar -xzf nfpm.tar.gz nfpm
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Package and verify
+        id: packages
+        run: bash packaging/package.sh
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIST: ${{ steps.packages.outputs.dir }}
+        run: |
+          previous=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r 'add // [] | map(select(.draft == false)) | max_by(.published_at) | .tag_name // empty')
+          range=HEAD
+          if [[ -n "$previous" ]]; then
+            range="refs/tags/$previous..HEAD"
+          fi
+          git log --format='- %s (%h)' "$range" > build/notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "AFA Linux v$VERSION" \
+            --notes-file build/notes.md "$DIST"/*.deb "$DIST"/*.rpm "$DIST"/*.pkg.tar.zst "$DIST/SHA256SUMS"
