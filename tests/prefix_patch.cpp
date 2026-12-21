@@ -59,7 +59,7 @@ int main(int argc, char **argv) {
         checkOther();
     }
     assert(QFile::rename(a.dll, a.backup));
-    assert(QFile::copy(app.applicationDirPath() + "/afa-touch.bin", a.dll));
+    assert(QFile::copy(":/afa/afa-touch.bin", a.dll));
     assert(a.state() == Legacy && a.change(Legacy).isEmpty());
     assert(a.state() == Installed && Overrides(a.registry).present == 3);
     assert(a.change(Installed).isEmpty() && a.state() == Ready);

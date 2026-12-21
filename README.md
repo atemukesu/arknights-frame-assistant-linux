@@ -14,51 +14,45 @@
 - 按区服导入游戏原键，支持自动识别帧率和手动调整时序
 - 托盘控制热键、随游戏启停、独立调节游戏音量
 
-## 安装发行包
+## 下载运行
 
-在仓库的 **Releases** 页面下载适合系统的 x86-64 安装包和 `SHA256SUMS`。在下载目录校验后，按发行版选择一条安装命令。安装完成后运行 `afa`。
+在仓库的 **Releases** 页面下载 `afa-linux-x86_64`，添加执行权限后运行。
 
 ```sh
-sha256sum --check --ignore-missing SHA256SUMS
-
-sudo apt install ./afa-linux_*_amd64.deb          # Debian 13 等
-sudo dnf install ./afa-linux-*.x86_64.rpm        # Fedora
-sudo pacman -U ./afa-linux-*-x86_64.pkg.tar.zst  # Arch Linux
+chmod +x afa-linux-x86_64
+./afa-linux-x86_64
 ```
 
-发行包在 Debian 13 上构建，依赖 Qt 6.8+、Wine 和提供 `pactl` 的软件包。较旧的系统可尝试本地构建。
+可执行文件在 Debian 13 上构建，内置图标、Wine 输入后端和触控补丁。运行需要系统提供 Qt 6.8+、Wine 和兼容的 C++ 运行库，音量控制另需 `pactl`。较旧的系统可尝试本地构建。
 
 ### 验证触控补丁
 
-发布流程直接打包仓库中的 [wine/afa-touch.bin](wine/afa-touch.bin)，不拉取 Wine 源码，也不运行 `wine/build-runner.sh`。CI 会从每种安装包中提取该文件，与发布提交中的文件逐字节比较。Wine 开发工具仅用于编译本项目的输入后端。
+构建时直接嵌入触控补丁原文件。 [wine/afa-touch.bin](wine/afa-touch.bin)
 
-安装后可在本地仓库中独立验证。将下方标签换成所安装的 Release 标签，`cmp` 无输出且退出码为 0 表示完全一致。
+发布前的 `make test` 会单独复制可执行文件，验证其中的补丁 SHA-256、图标和 Wine 输入后端。也可以对下载的程序运行资源和界面自检。
 
 ```sh
-git fetch --tags
-git show v2.3.5:wine/afa-touch.bin | cmp - /usr/lib/afa-linux/afa-touch.bin
+QT_QPA_PLATFORM=offscreen ./afa-linux-x86_64 --self-test
 ```
-
-校验对象是安装包内的补丁文件。助手随后为游戏前缀生成的 `user32.dll` 会有不同的哈希值。
 
 ## 构建
 
-需要 x86-64 Linux、支持 C++20 的 GCC、GNU Make 4.3+、GNU ld.bfd、pkg-config、Qt 6 Widgets 开发文件，以及包含 wineg++、winebuild、头文件和 Winelib 库的 Wine。本机使用 Wine 11.23。音量控制另需 pactl。
+需要 x86-64 Linux、支持 C++20 的 GCC、GNU Make 4.3+、GNU ld.bfd、pkg-config、Qt 6 Widgets 开发文件和资源编译器 `rcc`，以及包含 wineg++、winebuild、头文件和 Winelib 库的 Wine。本机使用 Wine 11.23。音量控制另需 pactl。
 
 ```sh
 make -j2
 ./build/afa
 ```
 
-构建使用本机依赖，无需联网或 root。更换 Wine 版本后请重新构建。分发时请保留 `build/` 下的主程序、两个 Wine 输入后端文件、`afa-touch.bin` 和 `logo.png`。
+构建使用本机依赖，无需联网或 root。更换 Wine 版本后请重新构建。分发时只需复制 `build/afa`。输入后端会在启动助手时解包到私有临时目录，界面退出时清理。
 
-版本号统一在 `Makefile` 顶部的 `VERSION` 中维护（不带 `v` 前缀），程序窗口、安装包和 Release 标签都读取此值。修改后运行 `make` 会重新编译主程序；运行 `make -s print-version` 可查看当前版本。本地打包运行 `bash packaging/package.sh`，需要先安装构建依赖、nfpm 和 bsdtar。
+版本号统一在 `Makefile` 顶部的 `VERSION` 中维护（不带 `v` 前缀），程序窗口和 Release 标签都读取此值。修改后运行 `make` 会重新编译主程序，运行 `make -s print-version` 可查看当前版本。
 
 ## 自动发布
 
-向 GitHub 任一分支推送时，只要本次新增的任一提交消息包含 `[release ci-please]`，[发布工作流](.github/workflows/release.yml) 就会对推送后的分支顶端运行一次 `make test`，通过后打包并上传到 GitHub Release。新建分支或无法取得推送前的提交时，仅检查最新提交。普通推送只检查标记。
+向 GitHub 任一分支推送时，只要本次新增的任一提交消息包含 `[release ci-please]`，发布工作流就会对推送后的分支顶端运行 `make test`，通过后将 `build/afa` 作为 `afa-linux-x86_64` 上传到 GitHub Release。新建分支或无法取得推送前的提交时，仅检查最新提交。普通推送只检查标记。 [发布工作流](.github/workflows/release.yml)
 
-每次发布前先更新 `Makefile` 中的 `VERSION`，Release 标签使用 `v<版本号>`，例如 `v2.3.5`；同一版本只能发布一次。发布说明列出上一次已发布的非草稿 Release 到当前提交之间的提交标题和短哈希，首次发布列出全部可达提交。附件包含三种安装包和记录它们及 `afa-touch.bin` 哈希值的 `SHA256SUMS`。
+每次发布前先更新 `Makefile` 中的 `VERSION`。Release 标签使用 `v<版本号>`，例如 `v2.3.5`。同一版本只能发布一次。发布说明列出上一次已发布的非草稿 Release 到当前提交之间的提交标题和短哈希，首次发布列出全部可达提交。
 
 ## 首次使用
 

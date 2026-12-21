@@ -127,9 +127,9 @@ struct Patch {
             return ::rename(copy, path) ? QString("还原失败，已保留备份，请重试。") : QString();
         }
         QTemporaryFile tmp(dir + "/.afa-touch-XXXXXX");
-        QFile source(QCoreApplication::applicationDirPath() + "/afa-touch.bin");
+        QFile source(":/afa/afa-touch.bin");
         if (!source.open(QIODevice::ReadOnly))
-            return "无法读取 afa-touch.bin。";
+            return "无法读取内置触控补丁。";
         auto bytes = source.readAll();
         if (QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() != patched)
             return "触控补丁校验失败。";
@@ -139,7 +139,7 @@ struct Patch {
         if (!tmp.open() || tmp.write(bytes) != bytes.size() || !tmp.flush() ||
             digest(tmp.fileName()) != localDll || !tmp.setPermissions(QFile::ReadOwner | QFile::ReadGroup |
                 QFile::ReadOther | QFile::WriteOwner))
-            return "补丁文件缺失、校验失败或前缀不可写。请检查 afa-touch.bin。";
+            return "无法写入或校验前缀中的触控补丁。";
         // link() saves the symlink itself. Never open the shared runner DLL for writing.
         if (::link(path, copy) && (errno != EEXIST || digest(backup) != stock))
             return "无法备份原文件，未安装。";

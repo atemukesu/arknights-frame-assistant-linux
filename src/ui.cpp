@@ -4,6 +4,7 @@
 #include "binding_tips.hpp"
 #include "lifecycle.hpp"
 #include "prefix_patch.hpp"
+#include <optional>
 
 static const QMap<int, int> special = {
     {Qt::Key_Tab, 9},           {Qt::Key_Return, 13},     {Qt::Key_Enter, 13},
@@ -189,6 +190,7 @@ class Panel : public QWidget {
     bool testing, syncing = false;
     Config c;
     QSettings prefs{"AFA", "Linux"};
+    std::optional<QTemporaryDir> inputDir;
     QProcess backend;
     QTemporaryFile session;
     Capture *fields[Count]{}, *gameKeys[Outputs]{};
@@ -493,11 +495,31 @@ class Panel : public QWidget {
         }
         launchInput(config, savePrefs ? driver->currentIndex() : prefs.value("driver").toInt());
     }
+    QString inputLauncher() {
+        if (!inputDir) {
+            inputDir.emplace(QDir::tempPath() + "/afa-input-XXXXXX");
+            if (!inputDir->isValid() ||
+                !QFile::copy(":/afa/afa-input.exe", inputDir->filePath("afa-input.exe")) ||
+                !QFile::copy(":/afa/afa-input.exe.so", inputDir->filePath("afa-input.exe.so")) ||
+                !QFile::setPermissions(inputDir->filePath("afa-input.exe"),
+                                       QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)) {
+                inputDir.reset();
+                return {};
+            }
+        }
+        return inputDir->filePath("afa-input.exe");
+    }
     void launchInput(const Config &config, int displayDriver) {
         QString path = activePrefix;
         auto loader = lifecycle::protonLoader(path);
         if (!testing && QFile::exists(path + "/config_info") && !QFileInfo(loader).isExecutable()) {
             notice("找不到此前缀的 Lutris Proton 运行器，已停止连接");
+            reopen();
+            return;
+        }
+        const auto launcher = inputLauncher();
+        if (launcher.isEmpty()) {
+            notice("无法在临时目录解包内置 Wine 输入后端");
             reopen();
             return;
         }
@@ -520,7 +542,7 @@ class Panel : public QWidget {
             env.remove("WAYLAND_DISPLAY");
         backend.setProcessEnvironment(env);
         notice("正在连接 Wine…");
-        backend.start(QCoreApplication::applicationDirPath() + "/afa-input.exe", {session.fileName()});
+        backend.start(launcher, {session.fileName()});
         control(currentStrong ? 'S' : 'C');
         validate();
         if (closeAfterStart)
@@ -954,7 +976,7 @@ class Panel : public QWidget {
     }
     Panel(bool test) : testing(test) {
         setWindowTitle(QStringLiteral("明日方舟帧操小助手 ArknightsFrameAssistant - v" AFA_VERSION " · Linux"));
-        setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/logo.png"));
+        setWindowIcon(QIcon(":/afa/logo.png"));
         // Scale the original layout against the desktop font and native control metrics.
         scale = std::max({1.0, fontMetrics().horizontalAdvance(QStringLiteral("舟")) / 13.0,
                           QComboBox().sizeHint().height() / 29.0});
@@ -1118,6 +1140,8 @@ int main(int argc, char **argv) {
     }
     bool test = app.arguments().contains("--self-test");
     if (test) {
+        if (QPixmap(":/afa/logo.png").isNull() || prefixPatch::digest(":/afa/afa-touch.bin") != prefixPatch::patched)
+            return 1;
         QByteArray data = "[Software\\\\HyperGryph\\\\Arknights] 1\n\"KEYBOARD_SETTING_V2_h1\"=hex:";
         data +=
             QByteArray(

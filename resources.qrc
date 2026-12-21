@@ -1,0 +1,8 @@
+<RCC>
+    <qresource prefix="/afa">
+        <file>logo.png</file>
+        <file alias="afa-touch.bin">wine/afa-touch.bin</file>
+        <file alias="afa-input.exe">build/afa-input.exe</file>
+        <file alias="afa-input.exe.so">build/afa-input.exe.so</file>
+    </qresource>
+</RCC>

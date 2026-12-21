@@ -4,7 +4,7 @@
 
 如果更新触控补丁后 Lutris 启动时报 `not enough values to unpack (expected 2, got 1)`，且堆栈指向 `WineRegistryKey`，请退出游戏和启动器、停止助手，在「其他设置 → 启动与退出」点击「修复注册表」。此按钮仅在检测到触控补丁的加载设置缺少时间戳时显示。修复保留补丁和加载顺序。
 
-在仓库根目录执行 `make`，然后运行 `./build/afa`。构建会将 `afa`、`afa-input.exe`（Wine 生成的 shell 启动脚本）、`afa-input.exe.so` 和 `logo.png` 放在同一个 `build/` 目录中。
+在仓库根目录执行 `make`，然后运行 `./build/afa`。图标、触控补丁和 Wine 输入后端都内置在 `build/afa` 中，可将它单独复制到其他目录运行。启动输入后端时，临时目录需要允许执行文件和加载共享库。
 
 1. 「其他设置 → 启动与退出」里选择游戏的 Wine 前缀目录，里面应有 `system.reg`、`user.reg` 和 `drive_c`。请使用与游戏匹配的 Wine 版本、用户和运行环境，避免让系统 Wine 升级其他运行器的前缀。未验证 Proton 或容器内运行器的兼容性。
 2. 默认沿用 Wine 显示设置。游戏使用原生 Wayland 驱动时可选「Wayland」，它会对输入进程移除 DISPLAY。游戏使用 X11 或 XWayland 时可选「X11 / XWayland」，它会移除 WAYLAND_DISPLAY。已在运行的 Wine 会话可能沿用原驱动。
